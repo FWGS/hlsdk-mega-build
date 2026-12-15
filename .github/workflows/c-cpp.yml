@@ -75,11 +75,9 @@ jobs:
           - os: macos-latest # arm64 as per github documentation
             targetos: apple
             targetarch: arm64
-            ccache_maxsize: 1G # doesn't fit into the default, see CCACHE_MAXSIZE below
           - os: macos-15-intel
             targetos: apple
             targetarch: amd64
-            ccache_maxsize: 1G
 
           # iOS systems, built on GitHub macOS VMs
           - os: macos-latest # arm64 as per github documentation
@@ -90,15 +88,18 @@ jobs:
       GH_CPU_OS: ${{ matrix.targetos }}
       GH_CPU_ARCH: ${{ matrix.targetarch }}
       CCACHE_DIR: ${{ github.workspace }}/.ccache
-      # a cache that can't hold one whole build is almost useless: every run
-      # evicts the objects the next run needs first. Raise it per target
-      # with ccache_maxsize in the matrix
-      CCACHE_MAXSIZE: ${{ matrix.ccache_maxsize || '512M' }}
+      # only guards the disk space, what gets saved is trimmed by age in
+      # ccache_archive.sh. A cache that can't hold one whole build is almost
+      # useless: every run evicts the objects the next run needs first. Raise
+      # it per target with ccache_maxsize in the matrix if that ever happens
+      CCACHE_MAXSIZE: ${{ matrix.ccache_maxsize || '5G' }}
+      # ccache_archive.sh compresses the cache as a whole, which is 1.5-3 times
+      # smaller than compressing each object on its own
+      CCACHE_NOCOMPRESS: 1
       # toolchains are reinstalled on every run, so the default mtime-based
       # compiler check would invalidate the whole cache each time
       CCACHE_COMPILERCHECK: content
       CCACHE_SLOPPINESS: time_macros
-      CCACHE_COMPRESSLEVEL: 5 # we are hitting limits too fast...
     steps:
     - name: Checkout
       uses: actions/checkout@v4
@@ -107,10 +108,12 @@ jobs:
     - name: Restore ccache
       uses: actions/cache@v4
       with:
-        path: .ccache
+        path: ccache.tar.zst
         key: ccache-${{ matrix.targetos }}-${{ matrix.targetarch }}-${{ github.run_id }}
         restore-keys: |
           ccache-${{ matrix.targetos }}-${{ matrix.targetarch }}-
+    - name: Unpack ccache
+      run: bash scripts/gha/ccache_archive.sh unpack
     - name: Install dependencies
       run: bash scripts/gha/${{ runner.environment }}/deps_${{ matrix.targetos }}.sh
     - name: Set developer command prompt
@@ -124,13 +127,15 @@ jobs:
       env:
         FWGS_PFX_PASSWORD: ${{ secrets.FWGS_PFX_PASSWORD }}
       run: bash scripts/gha/${{ runner.environment }}/build_${{ matrix.targetos }}.sh
-    - name: Show ccache statistics
-      run: ccache -s
     - name: Upload HLSDK (artifacts)
       uses: actions/upload-artifact@v4
       with:
         name: artifact-${{ matrix.targetos }}-${{ matrix.targetarch }}
         path: out/*
+    - name: Pack ccache
+      # trims the cache, shows its statistics and makes the archive that
+      # the post step of "Restore ccache" saves
+      run: bash scripts/gha/ccache_archive.sh pack
   release:
     name: "Upload releases"
     runs-on: ubuntu-latest

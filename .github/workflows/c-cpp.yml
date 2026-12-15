@@ -75,9 +75,11 @@ jobs:
           - os: macos-latest # arm64 as per github documentation
             targetos: apple
             targetarch: arm64
+            ccache_maxsize: 1G # doesn't fit into the default, see CCACHE_MAXSIZE below
           - os: macos-15-intel
             targetos: apple
             targetarch: amd64
+            ccache_maxsize: 1G
 
           # iOS systems, built on GitHub macOS VMs
           - os: macos-latest # arm64 as per github documentation
@@ -88,7 +90,10 @@ jobs:
       GH_CPU_OS: ${{ matrix.targetos }}
       GH_CPU_ARCH: ${{ matrix.targetarch }}
       CCACHE_DIR: ${{ github.workspace }}/.ccache
-      CCACHE_MAXSIZE: 512M
+      # a cache that can't hold one whole build is almost useless: every run
+      # evicts the objects the next run needs first. Raise it per target
+      # with ccache_maxsize in the matrix
+      CCACHE_MAXSIZE: ${{ matrix.ccache_maxsize || '512M' }}
       # toolchains are reinstalled on every run, so the default mtime-based
       # compiler check would invalidate the whole cache each time
       CCACHE_COMPILERCHECK: content
@@ -192,6 +197,8 @@ jobs:
         gh release upload --clobber "$RELEASE_TAG" out/*-win32-amd64.zip
         sleep 5s
         gh release upload --clobber "$RELEASE_TAG" out/*-ios-arm64.zip
+        sleep 5s
+        gh release upload --clobber "$RELEASE_TAG" out/*-apple-amd64.zip
     - name: Evict superseded ccache generations
       env:
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

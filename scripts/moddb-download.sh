@@ -13,7 +13,7 @@
 
 set -e
 
-UA='Mozilla/5.0 (X11; Linux x86_64; rv:120.0) Gecko/20100101 Firefox/120.0'
+UA='Mozilla/5.0 (X11; Linux x86_64; rv:153.0) Gecko/20100101 Firefox/153.0'
 MODDB='https://www.moddb.com'
 
 die() { echo "${0##*/}: error: $*" >&2; exit 1; }

@@ -55,7 +55,7 @@ For `kind: game` the published name must be the same as the game directory, olde
 
 - `scripts/moddb-download.sh <page-url> [output]` — resolves ModDB's start/mirror indirection and downloads a file from a ModDB downloads/addons page.
 - `scripts/sfx-factory-extract.sh <installer.exe> [dest]` — extracts a SFX-Factory! self-extracting installer (both the ZIP and ACE variants) without running it.
-- `scripts/download_mod.py <gamedir>` — downloads and installs the prebuilt game libraries for the current platform from the `continuous` release, driven by the published `manifest.json`.
+- `scripts/download_mod.py <gamedir|mod>` — downloads and installs the prebuilt game libraries for the current platform from the `continuous` release, driven by the published `manifest.json`. Checks the title of the installed game when several games share the game directory. Addons and replacements are installed by their name, e.g. `bot10`, use `--target` to choose the game.
 - `scripts/sample_mod_install.py <mod>` — sample end-to-end installer: fetches the game content per the `games` metadata above, verifies and unpacks it, then installs the game libraries via `download_mod.py`. Reads `manifest.yml` for now; will switch to the published `manifest.json` once the `games` metadata is embedded there.
 
 ### Required tools

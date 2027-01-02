@@ -7,6 +7,7 @@ import hashlib
 import io
 import json
 import platform
+import re
 import sys
 import urllib.request
 import zipfile
@@ -57,17 +58,75 @@ def fetch_bytes(url):
 	with urllib.request.urlopen(url) as r:
 		return r.read()
 
-def load_local_build_info(gamedir):
-	path = gamedir / BUILD_INFO_FILENAME
+def build_info_path(gamedir, mod, kind):
+	# addons live next to the game libraries, so each one has its own record
+	if kind == "addon":
+		return gamedir / f".mod_build_info.{mod}.json"
+	return gamedir / BUILD_INFO_FILENAME
+
+def load_local_build_info(path):
 	if not path.is_file():
 		return None
 	try:
 		return json.loads(path.read_text())
-	except (OSError, json.JSONDecodeError):
+	except (OSError, ValueError):
 		return None
 
-def save_local_build_info(gamedir, info):
-	(gamedir / BUILD_INFO_FILENAME).write_text(json.dumps(info, indent=2, sort_keys=True))
+def find_dir(root, name):
+	# the folder might be spelled in different case
+	if (root / name).is_dir() or not root.is_dir():
+		return root / name
+	for d in sorted(root.iterdir()):
+		if d.is_dir() and d.name.lower() == name.lower():
+			return d
+	return root / name
+
+def read_title(gamedir):
+	# gameinfo.txt takes priority over liblist.gam, like in the engine
+	if not gamedir.is_dir():
+		return None
+	files = {f.name.lower(): f for f in gamedir.iterdir() if f.is_file()}
+	for name, key in (("gameinfo.txt", "title"), ("liblist.gam", "game")):
+		if name not in files:
+			continue
+		text = files[name].read_text(encoding="utf-8", errors="replace")
+		m = re.search(rf'^\s*{key}\s+"([^"]*)"', text, re.MULTILINE | re.IGNORECASE)
+		return m.group(1) if m else None
+	return None
+
+def normalize_title(title):
+	# ignore color codes, case, spaces and ASCII punctuation
+	title = re.sub(r"\^[0-9]", "", title).lower()
+	return "".join(c for c in title if c.isalnum() or ord(c) > 127)
+
+def mod_targets(key, mod):
+	# manifests published before targets were added: the key is the gamedir
+	return mod.get("targets") or [{"gamedir": key}]
+
+def find_mod(mods, gamedir, title):
+	# pick the libraries for a game directory. Returns key or None, and the
+	# keys rejected because they're meant for another game with the same gamedir
+	matched, generic, rejected = [], [], []
+	for key, mod in mods.items():
+		if mod.get("kind", "game") != "game":
+			continue
+		for target in mod_targets(key, mod):
+			if target["gamedir"].lower() != gamedir.lower():
+				continue
+			titles = target.get("titles")
+			if not titles:
+				generic.append(key)
+			elif title is None:
+				# game content isn't installed yet, there is nothing to compare
+				matched.append(key)
+			elif normalize_title(title) in map(normalize_title, titles):
+				matched.append(key)
+			else:
+				rejected.append(key)
+	found = matched or generic
+	if len(found) > 1:
+		found = [k for k in found if k.lower() == gamedir.lower()] or found
+	return (found[0] if len(found) == 1 else None), (found if len(found) > 1 else rejected)
 
 def uninstall_recorded_files(install_root, files):
 	# uninstallation procedure. We don't touch user modified files.
@@ -106,52 +165,99 @@ def uninstall_recorded_files(install_root, files):
 		except OSError:
 			pass
 
-def extract_and_record(blob, install_root):
-	# installation procedure, unpack the archive and save the files list
-	files = []
+def read_archive(blob, gamedir_name):
+	# archives have the game directory at the top, its contents go into the
+	# directory we are installing to, which might be named differently
+	files = {}
 	with zipfile.ZipFile(io.BytesIO(blob)) as zf:
 		for info in zf.infolist():
 			if info.is_dir():
 				continue
 
-			data = zf.read(info)
-			target = install_root / info.filename
-			target.parent.mkdir(parents=True, exist_ok=True)
-			target.write_bytes(data)
-			files.append({
-				"path": info.filename,
-				"sha256": hashlib.sha256(data).hexdigest(),
-			})
-
+			parts = info.filename.split("/")
+			if len(parts) < 2 or any(p in ("", ".", "..") or "\\" in p or ":" in p for p in parts):
+				raise ValueError(f"unsafe path in the archive: {info.filename}")
+			files["/".join([gamedir_name] + parts[1:])] = zf.read(info)
 	return files
 
+def find_conflicts(gamedir, own_info, files):
+	# files that belong to other libraries installed in the same directory
+	conflicts = []
+	for path in sorted(gamedir.glob(".mod_build_info*.json")):
+		if path == own_info:
+			continue
+		for entry in (load_local_build_info(path) or {}).get("files") or []:
+			if entry.get("path") in files:
+				conflicts.append(entry["path"])
+	return conflicts
+
+def write_files(files, install_root):
+	record = []
+	for rel, data in files.items():
+		target = install_root / rel
+		target.parent.mkdir(parents=True, exist_ok=True)
+		target.write_bytes(data)
+		record.append({
+			"path": rel,
+			"sha256": hashlib.sha256(data).hexdigest(),
+		})
+	return record
 
 def main():
 	parser = argparse.ArgumentParser()
-	parser.add_argument("gamedir", help="Mod gamedir name (valve, gearbox, etc)")
+	parser.add_argument("gamedir", help="Game directory (valve, gearbox, etc) or a mod name from the manifest (bot10, hlfixed, etc)")
+	parser.add_argument("--target", default=None, help="Game directory to install to, if the mod supports several")
 	parser.add_argument("--platform", dest="plat", default=None, help="Platform key <os>-<arch>; defaults to current host")
 	parser.add_argument("--manifest-url", default=DEFAULT_MANIFEST_URL, help="URL of manifest.json")
 	parser.add_argument("--install-root", default=".", help="Parent directory the gamedir lives under")
-	parser.add_argument("--force", action="store_true", help="Download even if local tree matches manifest")
+	parser.add_argument("--force", action="store_true", help="Download even if local tree matches manifest, or if the game title doesn't match")
 	args = parser.parse_args()
 
 	plat = args.plat or detect_platform()
 	install_root = Path(args.install_root).resolve()
-	gamedir_path = install_root / args.gamedir
 
 	manifest = fetch_json(args.manifest_url)
 	if manifest.get("version") != SUPPORTED_VERSION:
 		err(f"unsupported manifest version: {manifest.get('version')!r} (expected {SUPPORTED_VERSION})")
 		return 2
 
-	mod = manifest.get("mods", {}).get(args.gamedir)
-	if mod is None:
-		err(f"gamedir {args.gamedir!r} not present in manifest")
+	mods = manifest.get("mods", {})
+	key = args.gamedir
+	if args.target is None and mods.get(key, {}).get("kind", "game") == "game":
+		# a game directory, different games might share it
+		title = read_title(find_dir(install_root, key))
+		found, others = find_mod(mods, key, title)
+		if found:
+			key = found
+		elif key not in mods or not args.force:
+			if others:
+				err(f"no libraries for {title or key!r}, but {args.gamedir!r} is also used by: {', '.join(others)}")
+				err("use --force to install them anyway")
+			else:
+				err(f"gamedir {args.gamedir!r} not present in manifest")
+			return 3
+		target = args.gamedir
+	elif key not in mods:
+		err(f"{key!r} not present in manifest")
 		return 3
+	else:
+		supported = [t["gamedir"] for t in mod_targets(key, mods[key])]
+		target = args.target or supported[0]
+		if target.lower() not in [t.lower() for t in supported]:
+			err(f"{key!r} can't be installed to {target!r}, only to: {', '.join(supported)}")
+			return 3
+
+	mod = mods[key]
+	kind = mod.get("kind", "game")
+	if kind not in ("game", "replacement", "addon"):
+		err(f"{key!r} is of unknown kind {kind!r}, update this script")
+		return 3
+
+	gamedir_path = find_dir(install_root, target)
 
 	build = mod.get("builds", {}).get(plat)
 	if build is None:
-		err(f"no build for {args.gamedir} on {plat}")
+		err(f"no build for {key} on {plat}")
 		return 4
 
 	remote_source = build.get("source") or {}
@@ -159,13 +265,16 @@ def main():
 	remote_sha = build["sha256"]
 	filename = build["filename"]
 
-	local = load_local_build_info(gamedir_path) if gamedir_path.is_dir() else None
+	info_path = build_info_path(gamedir_path, key, kind)
+	local = load_local_build_info(info_path)
 	if not args.force and local and remote_tree:
 		prev = (local.get("source") or {}).get("tree")
 		prev_plat = local.get("platform")
-		if prev == remote_tree and prev_plat == plat:
+		# records made before the mod was stored there only have the gamedir
+		prev_mod = local.get("mod") or local.get("gamedir") or ""
+		if prev == remote_tree and prev_plat == plat and prev_mod.lower() == key.lower():
 			log(
-				f"{args.gamedir}/{plat}: tree {remote_tree[:12]} unchanged, "
+				f"{key}/{plat}: tree {remote_tree[:12]} unchanged, "
 				f"skipping"
 			)
 			return 0
@@ -183,27 +292,37 @@ def main():
 		)
 		return 5
 
-	# Remove files from the previous install before laying down the new ZIP.
-	# ZIPs from build_common.sh contain the gamedir as the top-level entry,
-	# so we extract into the install root, not into gamedir_path itself.
+	try:
+		files = read_archive(blob, gamedir_path.name)
+	except ValueError as e:
+		err(str(e))
+		return 6
+
+	conflicts = find_conflicts(gamedir_path, info_path, files)
+	if conflicts:
+		err(f"{key} would overwrite files of other libraries: {', '.join(conflicts)}")
+		return 7
+
+	# Remove files from the previous install before laying down the new ones
 	if local:
 		uninstall_recorded_files(install_root, local.get("files") or [])
 
-	install_root.mkdir(parents=True, exist_ok=True)
-	installed_files = extract_and_record(blob, install_root)
-
-	save_local_build_info(gamedir_path, {
-		"gamedir": args.gamedir,
+	gamedir_path.mkdir(parents=True, exist_ok=True)
+	info_path.write_text(json.dumps({
+		"gamedir": gamedir_path.name,
+		"mod": key,
 		"platform": plat,
 		"filename": filename,
 		"sha256": remote_sha,
 		"source": remote_source,
 		"manifest_build": manifest.get("build"),
-		"files": installed_files,
-	})
+		"files": write_files(files, install_root),
+	}, indent=2, sort_keys=True))
 
 	tree_short = remote_tree[:12] if remote_tree else "unknown"
-	log(f"installed {args.gamedir}/{plat} @ tree {tree_short}")
+	log(f"installed {key}/{plat} to {gamedir_path.name} @ tree {tree_short}")
+	for dll in mod.get("server_dlls") or []:
+		log(f"to play with {dll['title']}, run the engine with: -game {gamedir_path.name} -dll @{dll['name']}")
 	return 0
 
 if __name__ == "__main__":

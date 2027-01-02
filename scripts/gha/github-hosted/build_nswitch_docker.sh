@@ -21,5 +21,9 @@ for tool in gcc g++; do
 done
 
 WAF_CONFIGURE_OPTS="--nswitch"
+CMAKE_CONFIGURE_OPTS="-DCMAKE_TOOLCHAIN_FILE=$PWD/scripts/gha/cmake/nswitch.cmake"
+
+# the compilers are already wrapped with ccache, see above
+CCACHE_WRAPPED=1
 
 source scripts/gha/build_common.sh

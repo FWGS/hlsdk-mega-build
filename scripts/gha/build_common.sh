@@ -65,7 +65,8 @@ build_with_cmake()
 	fi
 
 	# ccache supports MSVC since 4.6, but we should not use /Zi. VS generator don't support compiler launchers, so use Ninja
-	if command -v ccache > /dev/null 2>&1 && [ "$CMAKE_GENERATOR_OPTION" == "-GNinja" ]; then
+	# if the platform has already put ccache in place of the compiler, don't cache twice
+	if [ "${CCACHE_WRAPPED:-0}" -ne 1 ] && command -v ccache > /dev/null 2>&1 && [ "$CMAKE_GENERATOR_OPTION" == "-GNinja" ]; then
 		CMAKE_CCACHE_OPTION='-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache'
 	fi
 

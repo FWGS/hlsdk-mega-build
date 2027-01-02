@@ -151,6 +151,13 @@ build_hlsdk_branch()
 		return 2
 	fi
 
+	# clients expect to find only the game directory in the archive
+	local STAGED=("../stage/$PACK_NAME"/*)
+	if [ "${#STAGED[@]}" -ne 1 ] || [ ! -d "${STAGED[0]}" ]; then
+		echo "error: $PACK_NAME must install a single directory, got: ${STAGED[*]##*/}" >&2
+		return 1
+	fi
+
 	# write git metadata sidecar so the release job can build manifest.json.
 	# only written on a successful build so the manifest never references
 	# a (gamedir, platform) pair that has no corresponding zip.
@@ -166,13 +173,13 @@ build_hlsdk_branch()
 	return 0
 }
 
-# $1 - mod (pack) name, $2 - game directory inside the archive, $3 - platform
-pack_staged_gamedir()
+# $1 - mod (pack) name, $2 - platform
+pack_staged_mod()
 {
 	mkdir -p out || return 1
 
 	pushd "stage/$1" || return 1
-		7z a "../../out/$1-$3.zip" "$2" || return 2
+		7z a "../../out/$1-$2.zip" * || return 2
 	popd || return 1
 
 	return 0
@@ -205,5 +212,5 @@ for (( i = 0 ; i < MODS ; i++ )); do
 		continue
 	fi
 
-	pack_staged_gamedir "$PACK_NAME" "$GAMEDIR" "$GH_CPU_OS-$GH_CPU_ARCH"
+	pack_staged_mod "$PACK_NAME" "$GH_CPU_OS-$GH_CPU_ARCH"
 done

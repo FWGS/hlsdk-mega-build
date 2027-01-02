@@ -30,7 +30,6 @@
         app_id: 130
         depot_ids: [1, 130, 96]
 
-# FIXME: implement alternate libraries for bot10, bubblemod, hlfixed, opforfixed, etc
 # TODO: Add miniag
 
 - branch: aghl
@@ -90,10 +89,15 @@
       dl_sha256sum: 277c228b56d2d82475b9f31948f8eded3735dfd1f0cd38c3e26452ecc373ca2c
       unpack_method: unzip
 
-# those two are mods for Half-Life, and install into the same directory
-# our scripts are quite stupid for case like this yet, so rename the resulting zip
+# those two are server libraries for Half-Life, installed next to hl.so
 - branch: bot10
   dl_name: bot10
+  kind: addon
+  targets:
+    - gamedir: valve
+  server_dlls:
+    - name: bot
+      title: "botman's Bot #10"
   games:
     - title: "botman's Bot #10"
       dir: [bot]
@@ -105,6 +109,12 @@
       unpack_method: 7z # WinZip SFX
 - branch: bubblemod
   dl_name: bubblemod
+  kind: addon
+  targets:
+    - gamedir: valve
+  server_dlls:
+    - name: bubblemod
+      title: 'BubbleMod'
   games:
     - title: 'BubbleMod'
       # official site is HTTP-only, the HTTPS certificate belongs to another domain;
@@ -115,15 +125,17 @@
       dl_sha256sum: a1466c7d663a148f4bb391e62e96d891daa07d04cdf27573e6e26ff16b3a9696
       # overlay mod installation is not decided yet, bubblemod installs on top of valve for example
 
-# HL Fixed branch
+# HL Fixed branch, replaces the stock game libraries
 - branch: hlfixed
   dl_name: hlfixed
+  kind: replacement
   games:
     - title: 'HL Fixed'
       url: 'https://github.com/FWGS/hlsdk-portable/wiki/HL-Fixed'
       dl_method: none
 - branch: opforfixed
   dl_name: opforfixed
+  kind: replacement
   games:
     - title: 'Opposing Force Fixed'
       url: 'https://github.com/FWGS/hlsdk-portable/wiki/HL-Fixed'
@@ -239,6 +251,7 @@
 # induction_1.2 is superseded by the halflife-featureful induction branch
 - branch: induction_1.2
   dl_name: induction_1.2
+  kind: replacement
   games:
     - title: 'Half-Life: Induction'
       dir: [induction]
@@ -326,6 +339,10 @@
       # root) starts at byte offset 367407, the first zip is installer decor
       unpack_method: sfx_factory
 - branch: poke646_vendetta
+  # Bloody Pizza: Vendetta uses the same gamedir
+  targets:
+    - gamedir: vendetta
+      titles: ['Poke646: Vendetta']
   games:
     - title: 'Poke646: Vendetta'
       # layout inside the ACE archive is unverified, but the gamedir is vendetta

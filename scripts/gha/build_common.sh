@@ -158,6 +158,12 @@ build_hlsdk_branch()
 		return 1
 	fi
 
+	# addons are installed next to the game libraries and must not replace
+	# them, but some trees build a stock client library anyway
+	if [ "$6" == "addon" ]; then
+		rm -rf "../stage/$PACK_NAME"/*/cl_dlls
+	fi
+
 	# write git metadata sidecar so the release job can build manifest.json.
 	# only written on a successful build so the manifest never references
 	# a (gamedir, platform) pair that has no corresponding zip.
@@ -192,6 +198,7 @@ for (( i = 0 ; i < MODS ; i++ )); do
 	DL_NAME=$($YQ -r ".[$i].dl_name // \"\"" manifest.yml)
 	MOD_CONFIGURE_OPTS=$($YQ -r ".[$i].configure_opts // \"\"" manifest.yml)
 	MOD_COMMIT=$($YQ -r ".[$i].commit // \"\"" manifest.yml)
+	MOD_KIND=$($YQ -r ".[$i].kind // \"game\"" manifest.yml)
 	REPO_DIR=$(basename "$REPO" .git)
 
 	GAMEDIR=""  # expected to be set within build_hlsdk_branch
@@ -204,7 +211,7 @@ for (( i = 0 ; i < MODS ; i++ )); do
 	fi
 
 	pushd "$REPO_DIR" || exit 1
-	build_hlsdk_branch "$BRANCH" "$MOD_BUILD_SYSTEM" "$DL_NAME" "$MOD_CONFIGURE_OPTS" "$MOD_COMMIT"
+	build_hlsdk_branch "$BRANCH" "$MOD_BUILD_SYSTEM" "$DL_NAME" "$MOD_CONFIGURE_OPTS" "$MOD_COMMIT" "$MOD_KIND"
 	SUCCESS=$?
 	popd || exit 1
 

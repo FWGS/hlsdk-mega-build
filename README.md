@@ -15,6 +15,25 @@ The definition of mods is kept within `manifest.yml` file which is a YAML file c
 |`build_system`|A string that contains preferred build system, can be either `"cmake"` or `"waf"`. If not set, `waf` is the default|
 |`configure_opts`|Passed verbatim into build systen's configure stage, if such exists|
 |`commit` |If set, this exact revision is checked out instead of the branch tip.|
+|`kind`   |`game` (default), `replacement` (alternative build of the libraries of a game, installed instead of them, e.g. hlfixed) or `addon` (server library installed next to them, e.g. a bot).|
+|`targets`|Array of game directories the libraries can be installed to, see below. The first one must be the directory inside the archive. If not set, it's the only target.|
+|`server_dlls`|Array of server libraries the user can choose from, see below. Must be set for addons.|
+
+For `kind: game` the published name must be the same as the game directory, older clients rely on that.
+
+### Target object
+
+| Key      | Value |
+|----------|-------|
+|`gamedir` |Name of the game directory.|
+|`titles`  |Array of game titles, as in `liblist.gam` or `gameinfo.txt`. Set it only when unrelated games share the same game directory.|
+
+### Server library object
+
+| Key      | Value |
+|----------|-------|
+|`name`    |Library name without suffixes, passed to the engine as `-dll @name`.|
+|`title`   |Human readable name.|
 
 ### Game object
 

@@ -51,7 +51,7 @@ documented separately — consumers must ignore unknown fields, not reject them.
 | `build.repo`                       | string  | required | emptyable   | URL of the repository that produced this build. |
 | `build.commit`                     | string  | required | emptyable   | Commit of `hlsdk-mega-build` that drove the build. |
 | `build.run_id`                     | string  | required | emptyable   | GitHub Actions run ID. Useful for tracing back to logs. |
-| `mods`                             | object  | required | never       | Map of `gamedir` -> mod entry. Keys are the gamedir names (e.g. `valve`, `gearbox`, `bshift`). Keys are never empty. |
+| `mods`                             | object  | required | never       | Map of mod name -> mod entry. For mods of the `game` kind the name is the same as the gamedir (e.g. `valve`, `gearbox`, `bshift`), for other kinds it is not (e.g. `bot10`, `hlfixed`). Keys are never empty. |
 | `mods.<gamedir>`                   | object  | optional | never       | Per-mod entry. |
 | `mods.<gamedir>.builds`            | object  | required | emptyable   | Map of `<os>-<arch>` -> build entry. An empty object means no platform built successfully for this mod in this run. |
 | `mods.<gamedir>.builds.<platform>` | object  | optional | never       | One platform's binary. |
@@ -63,6 +63,13 @@ documented separately — consumers must ignore unknown fields, not reject them.
 | `...source.tree`                   | string  | required | never       | Upstream tree hash (`HEAD^{tree}`). Useful for content-addressed comparison across branches. |
 | `...source.url`                    | string  | required | never       | Upstream remote URL (typically `https://github.com/FWGS/hlsdk-portable`). |
 | `...source.patched`                | boolean | optional | never       | `true` if `hlsdk-mega-build` patches were applied on top of the upstream commit — `tree` then refers to the unpatched upstream tree. Absent or `false` means a pristine upstream build. |
+| `mods.<gamedir>.kind`              | string  | optional | never       | `game`, `replacement` or `addon`, see [Choosing libraries](#choosing-libraries-for-a-game). Absent means `game`. Mods of unknown kinds must be ignored. |
+| `mods.<gamedir>.targets`           | array   | optional | never       | Game directories the libraries can be installed to. Absent in older manifests and when nothing was built, treat as a single target with the mod name as `gamedir`. |
+| `...targets[].gamedir`             | string  | required | never       | Name of the game directory. |
+| `...targets[].titles`              | array of strings | optional | never | Titles of the game these libraries are for. Absent means any game with this gamedir. |
+| `mods.<gamedir>.server_dlls`       | array   | optional | never       | Server libraries in the archive the user can choose from, always present for addons. |
+| `...server_dlls[].name`            | string  | required | never       | Library name to pass to the engine, as `-dll @<name>`. |
+| `...server_dlls[].title`           | string  | required | never       | Human readable name. |
 | `mods.<gamedir>.games`             | array   | optional | never       | Game **content** metadata carried over from `manifest.yml`, one object per game. Absent when the mod's `manifest.yml` entry carries no game metadata; the binaries in `builds` are then useless without content obtained by other means. |
 | `...games[].title`                 | string  | required | never       | Human readable title of the game. |
 | `...games[].dir`                   | array of strings | optional | never | Directories to install from the unpacked content archive, the first one being the gamedir. Anything else in the archive is ignored. Spelled exactly as in the archive. Absent when the content layout is unknown (e.g. installers no tool can unpack yet). |
@@ -84,14 +91,43 @@ documented separately — consumers must ignore unknown fields, not reject them.
 
 Not every combination is built, as some might fail, timeout or simply don't exist. The possible platform combinations always follow definitions in https://github.com/FWGS/library-suffix/.
 
+## Choosing libraries for a game
+
+Different games can share a gamedir, and a game can have several sets of
+libraries, so a gamedir alone is not enough:
+
+1. Take mods of the `game` kind that have a target with the gamedir of the
+   installed game. Compare gamedirs case-insensitively.
+2. If the target has `titles`, compare them with `title` from `gameinfo.txt` or,
+   if there is no such file, `game` from `liblist.gam`. Before comparing, remove
+   color codes (`^` and a digit), ASCII punctuation and whitespace, and convert
+   to lower case. If nothing matches, these libraries are for another game: do
+   not install them without asking.
+3. Prefer a target with a matching title to a target without `titles`. If there
+   are still several mods, prefer the one named like the gamedir.
+
+The kind decides how the libraries are installed:
+
+- `game` — the default libraries for the game.
+- `replacement` — installed instead of the `game` libraries, one at a time. Only
+  offer them, never choose them automatically.
+- `addon` — installed next to the other libraries and removed separately. The
+  archive never has the files of the game libraries. Start the engine with
+  `-dll @<name>` to use it, where the name is taken from `server_dlls`.
+
+Archives have a single top level directory, which is the first target. Replace it
+with the directory the libraries are installed to. Install a separate copy for
+each target: some bots look for the game library only in the current gamedir.
+
 ## Consumer guidance
 
 - **Check `version`.** If you read `manifest.json`, verify the `version` is one
   you understand. A consumer that does not recognise the version must refuse to
   proceed rather than guess. New optional fields are added without bumping
   `version` — ignore unknown fields, do not reject them.
-- **Iterate `mods` by key.** The gamedir is the canonical identifier. Do not
-  derive it from `filename`, treat `filename` as opaque.
+- **Do not take the key for the gamedir.** Use `targets`. Store the key with the
+  installed libraries, to notice when they belong to another mod. Do not derive
+  anything from `filename`, treat it as opaque.
 - **Verify with `sha256`.** The hash covers the ZIP file as published; recompute
   after download.
 - **Tolerate missing platforms.** A mod may have an empty `builds: {}` if every
@@ -122,6 +158,10 @@ new field as an error.
 1. Initial version intended for public use.
 
 Unversioned additions (optional fields, no `version` bump):
+
+- `mods.<gamedir>.kind`, `targets` and `server_dlls`. Existing keys are kept, and
+  for the `game` kind the key, the gamedir and the top level directory of the
+  archive stay the same, so clients that look mods up by the gamedir keep working.
 
 - `mods.<gamedir>.games` — game content download/unpack metadata carried over
   from `manifest.yml` (see the field reference above), emitted by

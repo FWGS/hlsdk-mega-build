@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 import sys
+import zipfile
 from pathlib import Path
 
 OUT = Path('out')
@@ -52,8 +53,18 @@ gamedirs = {gd for gd, _ in gitinfo}
 if not gamedirs:
     warn('no gitinfo-*.json sidecars found in out/')
 
-def load_games(mod_keys, builds_source):
-    # Attach the games[] content metadata from manifest.yml to each mod. The
+def zip_gamedir(path):
+    # archives have the game directory as the only top level entry
+    with zipfile.ZipFile(path) as zf:
+        tops = {name.split('/')[0] for name in zf.namelist()}
+    if len(tops) != 1:
+        warn(f'{path.name} must have one top level directory, got {sorted(tops)}')
+        return None
+    return tops.pop()
+
+
+def load_entries(mod_keys, builds_source):
+    # Find the manifest.yml entry of each mod. The
     # manifest is keyed by gamedir (dl_name when set, GAMEDIR otherwise), while
     # manifest.yml is keyed by branch, so match on dl_name first and fall back
     # to the source branch recorded in the gitinfo sidecars.
@@ -64,13 +75,10 @@ def load_games(mod_keys, builds_source):
     by_dl_name = {}
     by_branch = {}
     for entry in entries:
-        games = entry.get('games')
-        if not games:
-            continue
         if 'dl_name' in entry:
-            by_dl_name[entry['dl_name']] = games
+            by_dl_name[entry['dl_name']] = entry
         else:
-            by_branch.setdefault(entry['branch'], games)
+            by_branch.setdefault(entry['branch'], entry)
 
     result = {}
     for key in mod_keys:
@@ -82,14 +90,15 @@ def load_games(mod_keys, builds_source):
         if len(branches) == 1:
             result[key] = by_branch[next(iter(branches))]
         elif not branches:
-            warn(f'no games metadata matched mod {key!r}')
+            warn(f'no manifest.yml entry matched mod {key!r}')
         else:
-            warn(f'ambiguous games metadata for mod {key!r}: branches {branches}')
+            warn(f'ambiguous manifest.yml entry for mod {key!r}: branches {branches}')
     return result
 
 # Now walk the zips and bucket them under their gamedir. We use the same
 # longest-prefix trick to recover the gamedir boundary from the filename.
 mods = {gd: {'builds': {}} for gd in gamedirs}
+zip_gamedirs = {gd: set() for gd in gamedirs}
 
 for zip_path in sorted(OUT.glob('*.zip')):
     stem = zip_path.stem
@@ -107,6 +116,7 @@ for zip_path in sorted(OUT.glob('*.zip')):
     if source is None:
         warn(f'no gitinfo sidecar for {gamedir} / {platform}')
 
+    zip_gamedirs[gamedir].add(zip_gamedir(zip_path))
     mods[gamedir]['builds'][platform] = {
         'filename': zip_path.name,
         'sha256': sha256(zip_path),
@@ -120,8 +130,29 @@ builds_source = {
          for b in mod['builds'].values()}
     for gd, mod in mods.items()
 }
-for gamedir, games in load_games(mods.keys(), builds_source).items():
-    mods[gamedir]['games'] = games
+entries = load_entries(mods.keys(), builds_source)
+for key, mod in mods.items():
+    entry = entries.get(key, {})
+    for field in ('games', 'kind', 'server_dlls'):
+        if entry.get(field):
+            mod[field] = entry[field]
+
+    # always present, so clients don't have to guess where the mod belongs
+    packed = zip_gamedirs[key]
+    if entry.get('targets'):
+        mod['targets'] = entry['targets']
+        if packed - {entry['targets'][0]['gamedir']}:
+            warn(f'first target of {key!r} must be the packed directory {packed}')
+    elif len(packed) == 1 and None not in packed:
+        mod['targets'] = [{'gamedir': next(iter(packed))}]
+    elif packed:
+        warn(f'archives of {key!r} disagree on the game directory: {packed}')
+
+    # Clients that don't know about targets take the key for the gamedir, and
+    # some expect to find a directory with the same name in the archive
+    if mod.get('kind', 'game') == 'game':
+        if packed - {key}:
+            warn(f'{key!r} is packed as {packed}, older clients will not find it')
 
 server = os.environ.get('GITHUB_SERVER_URL', 'https://github.com')
 repo = os.environ.get('GITHUB_REPOSITORY', '')
